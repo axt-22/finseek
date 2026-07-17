@@ -1,537 +1,931 @@
-# Financial News Search Engine — Phase 1: Foundation & Data Ingestion
+# FinSeek — Financial News Search Engine
 
-## Structure
+FinSeek is a full-stack search engine built specifically for financial news. It crawls financial news sources, discovers and parses articles, stores them in SQLite, incrementally builds an inverted index, ranks search results using BM25, and exposes the search engine through a FastAPI backend and React frontend.
 
+The project implements the core components of a traditional search engine from scratch, including multithreaded web crawling, URL frontier management, `robots.txt` compliance, source-specific parsing, inverted indexing, BM25 ranking, query caching, and trie-based autocomplete.
+
+---
+
+## Features
+
+### Web Crawling
+
+- Multithreaded BFS crawler
+- Thread-safe URL frontier
+- URL deduplication
+- Domain-restricted crawling
+- `robots.txt` compliance
+- Per-domain rate limiting
+- Request retries and timeouts
+- URL classification into article, category, and ignored pages
+- Article discovery from financial news pages
+- Source-specific article parsers
+- Duplicate article prevention
+- Boilerplate and incomplete-page filtering
+
+### Search Engine
+
+- Custom inverted index
+- Posting lists with term frequencies
+- Document-length statistics
+- BM25 relevance ranking
+- Shared document/query preprocessing pipeline
+- Stopword removal
+- Porter stemming
+- Incremental article indexing
+- Full index rebuild support
+- Relevant snippet generation
+
+### Performance
+
+- Incremental indexing during crawling
+- Thread-safe concurrent indexing
+- LRU query cache
+- Cache hit/miss statistics
+- Search latency measurement
+- Automatic cache invalidation when the corpus changes
+
+### Autocomplete
+
+- Trie-based prefix search
+- Multi-word phrase suggestions
+- Suggestions extracted from article titles
+- Frequency-based suggestion ranking
+- Automatic trie refresh when new articles are crawled
+
+### Backend
+
+- FastAPI REST API
+- Pydantic response validation
+- Search endpoint
+- Autocomplete endpoint
+- Health endpoint
+- Query validation
+- CORS support
+- Automatic index initialization
+- OpenAPI / Swagger documentation
+
+### Frontend
+
+- React + Vite
+- Financial terminal-inspired dark interface
+- Search result cards
+- Clickable article links
+- Source and publication-date metadata
+- BM25 relevance scores
+- Search latency display
+- Cache-hit indicator
+- Debounced autocomplete
+- Keyboard navigation for suggestions
+- Loading state
+- Empty-results state
+- Responsive UI
+
+---
+
+## Architecture
+
+```text
+                  Financial News Sources
+                           │
+                           ▼
+                 Multithreaded Crawler
+                           │
+                ┌──────────┴──────────┐
+                │                     │
+                ▼                     ▼
+          robots.txt              Rate Limiter
+                │                     │
+                └──────────┬──────────┘
+                           │
+                           ▼
+                    URL Classifier
+                           │
+             ┌─────────────┼─────────────┐
+             │             │             │
+             ▼             ▼             ▼
+          ARTICLE       CATEGORY       IGNORE
+             │             │
+             │             ▼
+             │       Link Discovery
+             │             │
+             │             ▼
+             │        URL Frontier
+             │
+             ▼
+      Source-Specific Parser
+             │
+             ▼
+       Article Validation
+             │
+             ▼
+       SQLite Document Store
+             │
+             ▼
+      Incremental Index Builder
+             │
+       ┌─────┴─────────────┐
+       │                   │
+       ▼                   ▼
+    Terms              Posting Lists
+       │                   │
+       └─────────┬─────────┘
+                 │
+                 ▼
+           BM25 Ranker
+                 │
+        ┌────────┴────────┐
+        │                 │
+        ▼                 ▼
+    LRU Cache       Snippet Generator
+        │                 │
+        └────────┬────────┘
+                 │
+                 ▼
+             FastAPI
+        ┌────────┼────────┐
+        │        │        │
+        ▼        ▼        ▼
+     Search  Autocomplete Health
+        │        │
+        └────┬───┘
+             │
+             ▼
+        React + Vite
+             │
+             ▼
+           FinSeek
 ```
+
+---
+
+## Project Structure
+
+```text
 financial_search_engine/
-├── config/                      # split by concern, not one giant file
-│   ├── base.py                    # shared BASE_DIR
-│   ├── crawler.py                   # domains, seeds, threads, rate limit
-│   ├── database.py                    # storage paths
-│   ├── logging.py                       # log paths/level
-│   └── search.py                          # reserved, empty until Phase 2
-├── logger_config.py               # shared logging setup (console + rotating file)
-├── crawl.py                         # CLI entry point -> python crawl.py
+│
+├── api/
+│   ├── __init__.py
+│   ├── main.py
+│   └── schemas.py
+│
+├── config/
+│   ├── __init__.py
+│   ├── api.py
+│   ├── base.py
+│   ├── crawler.py
+│   ├── database.py
+│   ├── logging.py
+│   └── search.py
+│
 ├── crawler/
-│   ├── frontier.py                    # thread-safe BFS URL queue + dedup + domain restriction
-│   ├── robots.py                        # robots.txt compliance (cached per domain)
-│   ├── fetcher.py                         # rate-limited HTTP fetching w/ retries
-│   ├── parsers/                             # BaseParser interface + site-specific plug-ins
-│   │   ├── base_parser.py                     # abstract interface + shared link extraction
-│   │   ├── default_parser.py                    # generic heuristic fallback
-│   │   ├── reuters_parser.py, cnbc_parser.py,     # one file per source
-│   │   │   yahoo_parser.py, marketwatch_parser.py,
-│   │   │   bloomberg_parser.py
-│   │   └── registry.py                              # domain -> parser class lookup
-│   └── crawler.py                                     # CrawlerManager: Crawler -> Fetcher -> Parser -> Storage
+│   ├── parsers/
+│   │   ├── __init__.py
+│   │   ├── base_parser.py
+│   │   ├── bloomberg_parser.py
+│   │   ├── cnbc_parser.py
+│   │   ├── default_parser.py
+│   │   ├── marketwatch_parser.py
+│   │   ├── registry.py
+│   │   ├── reuters_parser.py
+│   │   └── yahoo_parser.py
+│   │
+│   ├── __init__.py
+│   ├── crawler.py
+│   ├── fetcher.py
+│   ├── frontier.py
+│   ├── robots.py
+│   └── url_classifier.py
+│
+├── indexing/
+│   ├── __init__.py
+│   ├── autocomplete.py
+│   ├── bm25.py
+│   ├── index_builder.py
+│   ├── preprocessor.py
+│   ├── query_cache.py
+│   ├── query_processor.py
+│   ├── stemmer.py
+│   └── stopwords.py
+│
 ├── storage/
-│   ├── schema.sql              # active tables + reserved tables for later phases
-│   ├── base_storage.py           # storage interface (BaseStorage)
-│   └── sqlite_storage.py           # SQLite implementation of that interface
-├── tests/                             # 23 unit tests, all passing
-├── data/news.db (generated)             # SQLite DB — created on first run
-└── logs/crawler.log (generated)           # rotating log file
+│   ├── __init__.py
+│   ├── base_storage.py
+│   ├── schema.sql
+│   └── sqlite_storage.py
+│
+├── frontend/
+│   ├── public/
+│   ├── src/
+│   │   ├── components/
+│   │   ├── App.jsx
+│   │   ├── api.js
+│   │   ├── main.jsx
+│   │   └── styles.css
+│   ├── index.html
+│   ├── package.json
+│   ├── package-lock.json
+│   └── vite.config.js
+│
+├── fixture_site/
+│
+├── tests/
+│
+├── build_index.py
+├── crawl.py
+├── logger_config.py
+├── requirements.txt
+├── run_api.py
+├── search.py
+└── README.md
 ```
 
-## What changed since the first draft
+---
 
-**Config is now a package, not one file.** `config/crawler.py`,
-`config/database.py`, `config/logging.py` each hold their own settings;
-`config/search.py` is an intentionally empty placeholder Phase 2 will fill
-in with BM25/tokenizer settings. `import config; config.MAX_PAGES` still
-works exactly as before — everything is re-exported from
-`config/__init__.py` — so nothing calling into config had to change.
+## Tech Stack
 
-**Parsers are now an interface, not one function.** `BaseParser` defines
-four extraction hooks (`extract_title`, `extract_publication_date`,
-`extract_body`, `extract_source`) plus a shared `extract_links`.
-`DefaultParser` implements the generic heuristic (og:title, `<article>`
-tag, etc.) that Phase 1 originally had inline. Each site gets its own
-subclass — e.g. `ReutersParser` overrides just `extract_body` to prefer
-Reuters' `div[data-testid="ArticleBody"]` container, falling back to the
-generic heuristic if that container isn't found. `registry.py` maps
-domain -> parser class. **Adding a new source is: write a subclass, add
-one line to `PARSER_REGISTRY`** — no crawler or storage changes needed.
+### Backend
 
-**Storage is its own module, behind an interface.** `BaseStorage` defines
-the persistence contract (`save_article`, `is_visited`, `get_all_articles`,
-etc.); `SQLiteStorage` is the only implementation today. The crawler talks
-to `BaseStorage`, not to SQLite directly, so swapping backends later means
-writing one new class, not touching the crawler. The pipeline is now
-explicitly **Crawler → Fetcher → Parser → Storage** — the Phase 2 index
-builder will read from `storage.get_storage()` the same way the crawler
-writes to it.
+- Python
+- FastAPI
+- Uvicorn
+- Pydantic
+- SQLite
 
-**The database is future-proofed.** `storage/schema.sql` already creates
-`terms`, `posting_lists`, `document_stats` (Phase 2: inverted index + BM25
-stats) and `crawler_metadata` (Phase 5: crawl observability) — empty,
-unused by any Phase 1 code, but present so later phases need zero
-migrations. A test (`test_reserved_search_tables_exist_but_are_empty`)
-locks in both halves of that: the tables exist, and Phase 1 never writes
-to them.
+### Crawling & Parsing
 
-## Setup
+- Requests
+- BeautifulSoup
+- Python threading / concurrent execution
+
+### Search
+
+- Custom inverted index
+- Okapi BM25
+- Custom Porter stemmer
+- Trie
+- LRU cache
+
+### Frontend
+
+- React
+- Vite
+- JavaScript
+- CSS
+
+### Testing
+
+- Pytest
+
+---
+
+# Getting Started
+
+## Prerequisites
+
+Make sure you have installed:
+
+- Python 3.10+
+- Node.js
+- npm
+- Git
+
+Clone the repository:
+
+```bash
+git clone https://github.com/axt-22/finseek.git
+cd finseek
+```
+
+---
+
+## 1. Python Environment
+
+Create a virtual environment:
+
+### Windows
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate
+```
+
+### macOS / Linux
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+Install Python dependencies:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-## Running it
+---
+
+# Running FinSeek
+
+FinSeek consists of three main runtime components:
+
+1. Crawler
+2. Backend API
+3. Frontend
+
+For a full local setup, run each component from a separate terminal.
+
+---
+
+## 1. Run the Crawler
+
+From the project root:
 
 ```bash
 python crawl.py
 ```
 
-Crawls the domains in `config/crawler.py` (`ALLOWED_DOMAINS` /
-`SEED_URLS` — Reuters, CNBC, MarketWatch, Yahoo Finance, Bloomberg) and
-populates `data/news.db`.
+The crawler uses the sources configured in:
 
-Override anything from the CLI:
-
-```bash
-python crawl.py --max-pages 50 --threads 8 --rate-limit 1.5
+```text
+config/crawler.py
 ```
 
-### A note on this sandbox
+The default configuration includes financial news domains such as:
 
-This container's network can't reach reuters.com/cnbc.com directly, so I
-verified the full pipeline against a local fixture "news site"
-(`fixture_site/` — an index page + linked articles, one deliberately
-too-short stub, plus a `robots.txt`), running the real `crawl.py` command
-against it:
+- Reuters
+- CNBC
+- MarketWatch
+- Yahoo Finance
+- Bloomberg
+
+The crawler:
+
+1. Initializes the URL frontier.
+2. Checks `robots.txt`.
+3. Fetches allowed pages with per-domain rate limiting.
+4. Classifies URLs as article, category, or ignored pages.
+5. Discovers article URLs from category pages.
+6. Parses articles using source-specific parsers.
+7. Validates extracted article data.
+8. Stores new articles in SQLite.
+9. Incrementally indexes newly stored articles.
+
+Crawler behavior can be overridden through CLI arguments:
 
 ```bash
-python crawl.py --seed-urls http://127.0.0.1:8899/index.html \
-                 --allowed-domains 127.0.0.1 --max-pages 20 --threads 4
+python crawl.py --max-pages 50 --threads 4 --rate-limit 2.0
 ```
 
-Result: 3 articles cleanly parsed and stored, the short stub and the
-link-only index page both correctly skipped by the boilerplate filter,
-robots.txt respected, rate limiting held across 4 threads. **On your own
-machine**, with normal internet access, `python crawl.py` will crawl the
-real configured domains — no code changes needed.
-
-## Tests
+You can also provide custom seed URLs:
 
 ```bash
-pytest tests/ -v
+python crawl.py --seed-urls https://finance.yahoo.com/news/
 ```
 
-23 tests covering:
-- `test_parsers.py` — generic extraction, boilerplate stripping, link
-  extraction, registry domain dispatch, and site-specific overrides
-  (Reuters container preference + fallback, MarketWatch title cleanup)
-- `test_frontier.py` — domain restriction, dedup, BFS ordering,
-  thread-safety under concurrency
-- `test_rate_limiter.py` — minimum inter-request gap, per-domain independence
-- `test_robots.py` — allow/disallow rules, safe default when unreachable
-- `test_storage.py` — insert, duplicate-URL rejection, visited-URL
-  tracking, and that the reserved Phase 2/5 tables exist but stay empty
+The generated SQLite database is stored locally under:
 
-## Design notes for Phase 2
+```text
+data/news.db
+```
 
-- Phase 2's index builder should depend on `storage.get_storage()` /
-  `BaseStorage.get_all_articles()` to read the corpus -- the same
-  abstraction the crawler already writes through.
-- The `terms` / `posting_lists` / `document_stats` tables in
-  `storage/schema.sql` are ready to be populated; no schema changes
-  should be needed to build the inverted index and BM25 stats into them.
-- `config/search.py` is the intended home for BM25 params (`k1`, `b`),
-  tokenizer choice, stopword list path, and index-build batch size.
+The database is a runtime artifact and is not committed to Git.
+
+> Some financial news websites restrict automated crawling through `robots.txt`, anti-bot systems, or dynamically rendered pages. FinSeek respects `robots.txt` and skips sources that explicitly disallow crawling.
 
 ---
 
-# Phase 2 -- Search Engine Core
+## 2. Run the Backend
 
-## What's new
+Open a second terminal.
 
-```
-financial_search_engine/
-├── config/search.py                  # now filled in: BM25 k1/b, tokenizer, batch size
-├── build_index.py                      # CLI -> python build_index.py
-├── search.py                             # CLI entry point -> python search.py
-├── indexing/
-│   ├── stopwords.py                        # ~150 English function words
-│   ├── stemmer.py                            # Porter stemmer, from scratch
-│   ├── preprocessor.py                         # lowercase -> tokenize -> stopwords -> stem
-│   ├── index_builder.py                          # builds terms/posting_lists/document_stats
-│   ├── bm25.py                                     # BM25 scoring function
-│   └── query_processor.py                            # query -> ranked results
-├── storage/
-│   ├── base_storage.py       # extended: clear_search_index, insert_term,
-│   │                           insert_posting, insert_document_stats,
-│   │                           get_term_id, get_postings_for_term,
-│   │                           get_document_length, get_corpus_stats,
-│   │                           get_articles_by_ids, index_is_built
-│   └── sqlite_storage.py     # SQLite implementations of all of the above
-└── tests/                    # 27 new tests (50 total, all passing)
-```
-
-## Text preprocessing (`indexing/preprocessor.py`)
-
-Pipeline: **lowercase -> tokenize -> drop stopwords -> drop short tokens
--> stem**. Tokenizing keeps a single internal apostrophe attached to a
-word (`"Fed's"`, `"wasn't"`) instead of splitting it, and drops pure
-punctuation/numbers -- a ticker like "3.5%" contributes no numeric noise
-to the index. The same `preprocess()` function is used for both
-document indexing and query processing, so terms are guaranteed to be
-comparable.
-
-**The stemmer is a from-scratch implementation of the classic Porter
-algorithm** (`indexing/stemmer.py`) -- no NLTK dependency. It's verified
-against the **official 42,603-word reference test vocabulary**
-(`voc.txt`/`output.txt`, distributed on the algorithm's home page at
-tartarus.org/~martin/PorterStemmer/): **100% match, 0 failures**
-(`tests/test_stemmer.py` checks a curated sample of that verified
-output). The tricky part of a correct Porter implementation is that
-each step's rule groups (e.g. `-ement`/`-ment`/`-ent`) must stop at the
-*first* matching suffix and not fall through to a shorter one if that
-suffix's length condition fails -- getting this wrong silently
-over-stems words like "argument" -> "argum". This implementation
-handles that correctly.
-
-## Inverted index (`indexing/index_builder.py`)
-
-`python build_index.py` (or automatically the first time `python
-search.py` runs against an un-indexed database) does a full rebuild:
-tokenizes every article's title + body, accumulates term frequencies
-and document lengths in memory, then writes `terms` (vocabulary +
-document frequency), `posting_lists` (term -> article -> term
-frequency), and `document_stats` (per-article length) in batched
-transactions (`INDEX_BUILD_BATCH_SIZE`). Incremental (append-only)
-indexing is a Phase 4 concern -- Phase 2 only needs a correct index.
-
-## BM25 ranking (`indexing/bm25.py`)
-
-Standard Okapi BM25 with the modern non-negative IDF variant (`ln((N -
-df + 0.5)/(df + 0.5) + 1)` -- the `+1` keeps IDF from going negative for
-terms that appear in more than half the corpus, unlike the original
-1976 Robertson-Sparck Jones formula). `k1` and `b` are configurable in
-`config/search.py` (defaults: `k1=1.5`, `b=0.75`, standard textbook
-values).
-
-## Query processor (`indexing/query_processor.py`)
-
-Preprocesses the query with the same pipeline as indexing, looks up
-each unique query term's posting list, accumulates each matching
-document's BM25 score, sorts descending, and returns the top-k with
-title/source/date/url/snippet.
-
-## Running it
+Activate the Python virtual environment and run:
 
 ```bash
-python crawl.py          # Phase 1: populate data/news.db
-python build_index.py    # Phase 2: build the inverted index
-python search.py         # Phase 2: interactive search
-python search.py --query "Tesla earnings" --top-k 5   # one-shot
+python run_api.py
 ```
 
-Example (against the fixture site used to verify the pipeline in this
-sandbox -- see the Phase 1 note above on why):
+The FastAPI server starts on:
 
-```
-Query: Federal Reserve rate
-
-1.
-127.0.0.1
-Score: 3.5052
-Date: 2026-07-08T11:30:00Z
-URL: http://127.0.0.1:8899/article2.html
-
-The Federal Reserve signaled on Wednesday that it would likely pause
-further interest rate hikes as inflation continues to cool...
+```text
+http://127.0.0.1:8000
 ```
 
-**On your own machine**, after running `python crawl.py` against the
-real configured domains, `python search.py` searches that real corpus
--- no code changes needed.
+Interactive Swagger documentation is available at:
 
-## Tests
-
-```bash
-pytest tests/ -v
+```text
+http://127.0.0.1:8000/docs
 ```
 
-50 tests total (23 from Phase 1 + 27 new):
-- `test_stemmer.py` -- curated pairs verified against the official
-  Porter reference vocabulary (full 42,603-word suite passes 100%
-  offline, outside this test file)
-- `test_preprocessor.py` -- tokenization, apostrophe handling, stopword
-  removal, short-token filtering, full pipeline
-- `test_index_builder.py` -- terms/postings/document_stats population,
-  term-frequency counting, rebuild-clears-old-index
-- `test_bm25.py` -- IDF monotonicity and non-negativity, TF saturation,
-  length normalization
-- `test_query_processor.py` -- ranking order, empty/unmatched queries,
-  top-k limiting, result shape
-
-## Design notes for Phase 3
-
-- `QueryProcessor.search()` already returns exactly the shape a
-  `/search` JSON endpoint needs (`article_id`, `score`, `title`,
-  `source`, `publication_date`, `url`, `snippet`) -- FastAPI should be
-  able to wrap it directly with minimal translation.
-- `storage.get_storage()` / `QueryProcessor` / `IndexBuilder` are all
-  constructed from a `BaseStorage`, so the API layer can hold one
-  process-wide storage instance and share it across requests.
-- Index build is currently synchronous and CLI-driven
-  (`build_index.py`); the API will need to decide whether to build on
-  startup, on a schedule, or expose an admin endpoint for it.
+The API automatically uses the existing search index. Articles crawled by the current pipeline are incrementally indexed as they are stored.
 
 ---
 
-# Phase 3 — Search API & Frontend
+## 3. Run the Frontend
 
-Goal: turn the Phase 2 search engine into a usable web application --
-a FastAPI backend over HTTP, and a React frontend on top of it.
+Open a third terminal.
 
-## Backend (`api/`, `run_api.py`)
-
-- **`api/main.py`** -- FastAPI app with two routes:
-  - `GET /search?q=...&top_k=...` -- validates `q` (1-200 chars,
-    required, rejected if blank after stripping) and `top_k` (1-50,
-    default from `config.DEFAULT_TOP_K`), then delegates straight to
-    the existing `QueryProcessor.search()` and wraps the result in
-    `{query, total_results, results}`. Returns `503` if no articles
-    are indexed yet (not `200` with an empty list -- that's reserved
-    for a real unmatched query) and `422` with `{"detail": "..."}` for
-    validation failures.
-  - `GET /health` -- `{status, articles_indexed, index_ready}`, so the
-    frontend (or a probe) can tell "backend up, but nothing crawled
-    yet" apart from "backend down."
-  - One `BaseStorage` instance is created at startup (FastAPI
-    `lifespan`) and shared across requests, per the note above. If the
-    database has articles but no index yet, the API builds it once on
-    startup, same as `search.py`'s CLI behavior.
-- **`api/schemas.py`** -- Pydantic response models (`SearchResult`,
-  `SearchResponse`, `HealthResponse`, `ErrorResponse`) for request
-  validation and the auto-generated OpenAPI schema at `/docs`.
-- **`config/api.py`** -- host/port, CORS origins (Vite's `5173` and
-  CRA's `3000` by default), and the query/`top_k` bounds enforced on
-  the route.
-- CORS is enabled for the configured origins so the React dev server
-  can call the API directly; GET-only, since this API has no mutating
-  endpoints.
-
-Run it:
-
-```bash
-pip install -r requirements.txt   # adds fastapi, uvicorn, httpx
-python run_api.py                 # http://0.0.0.0:8000
-```
-
-```bash
-curl "http://127.0.0.1:8000/search?q=Federal+Reserve+rate"
-curl "http://127.0.0.1:8000/health"
-```
-
-Interactive API docs: `http://127.0.0.1:8000/docs`.
-
-## Frontend (`frontend/`)
-
-React + Vite. Trading-terminal visual direction (dark surface, amber
-signal color, monospace for data/scores, serif for headlines) -- fits
-a financial-news product without leaning on generic AI-tool defaults.
-
-- **`src/App.jsx`** -- owns search state (`idle` / `loading` / `done` /
-  `error`) and calls the backend through `src/api.js`.
-- **`src/api.js`** -- fetches `/search`, throws `SearchError` with the
-  backend's `detail` message on non-2xx so the UI can show it.
-- **`src/components/SearchBar.jsx`** -- controlled input + submit.
-- **`src/components/ResultsList.jsx`** -- renders the idle / loading /
-  error / empty / results states described above.
-- **`src/components/ResultCard.jsx`** + **`ScoreBar.jsx`** -- one
-  result: rank, source, date, title (links out), snippet, URL, and a
-  signal bar showing BM25 score normalized against the top result in
-  the current result set (the recurring visual motif).
-- **`vite.config.js`** -- dev server proxies `/search` and `/health`
-  to `http://127.0.0.1:8000`, so the frontend calls relative paths and
-  needs no configuration to talk to `run_api.py` on its default port.
-
-Run it (with the backend already running in another terminal):
+Navigate to the frontend:
 
 ```bash
 cd frontend
-npm install
-npm start   # http://127.0.0.1:5173
 ```
 
-## Tests
+Install dependencies:
 
 ```bash
-pytest tests/ -v
+npm install
 ```
 
-61 tests total (50 from Phases 1-2 + 11 new in `tests/test_api.py`):
-health with/without an indexed corpus, ranked results and result-shape
-parity with `QueryProcessor`, `top_k` limiting, unmatched queries,
-missing/blank/oversized `q`, out-of-range `top_k`, and the
-no-articles-indexed `503` path. Each test spins up its own temp SQLite
-DB via `monkeypatch` on `config.DATABASE_PATH` -- `data/news.db` is
-never touched by the suite.
+Start the Vite development server:
 
-**Verification performed:**
-- 61/61 unit tests pass.
-- End-to-end: started `run_api.py` against the real `data/news.db`
-  (3 fixture articles from Phase 1/2), confirmed `/health` and
-  `/search` over `curl`, confirmed CORS preflight succeeds for the
-  Vite origin, then started the Vite dev server and confirmed
-  `curl http://127.0.0.1:5173/search?q=...` returns the same ranked
-  result through the proxy -- the full path a browser would take.
-- `npm run build` succeeds (production bundle, no errors).
+```bash
+npm run dev
+```
+
+Open:
+
+```text
+http://localhost:5173
+```
+
+The Vite development server proxies API requests to the FastAPI backend running on port `8000`.
 
 ---
 
-# Phase 4 — Performance & Search Enhancements
+# API
 
-Five additions: incremental indexing, trie autocomplete, an LRU query
-cache, a UI pass (rebrand, latency/cache visibility, no-results state),
-and a real-sources check.
+## Search
 
-## 1. Incremental indexing (`indexing/index_builder.py`)
+```http
+GET /search
+```
 
-`IndexBuilder.index_article(article_id, title, body_text)` adds ONE
-article's postings/term rows/doc-stats without touching any other
-document -- "update posting lists," not "rebuild entire index." It's
-idempotent (a second call on an already-indexed `article_id` is a
-no-op) and thread-safe:
+Parameters:
 
-- `storage.get_or_create_term_id()` closes a real race: the crawler
-  calls `index_article()` from several worker threads at once, and two
-  threads seeing the same brand-new term at the same time must not
-  both try to `INSERT` it (would violate `terms.term`'s UNIQUE
-  constraint). The old get-then-insert pattern raced; this method
-  finds-or-inserts atomically under one lock and commits its own
-  insert immediately.
-- `IndexBuilder` holds its own lock around the whole per-article
-  operation (tokenize → write postings → commit) so one thread's
-  open-but-uncommitted SQLite transaction can never block another
-  thread's connection. This was a real bug I hit and fixed during
-  testing (see `test_index_article_under_concurrent_crawler_threads`)
-  -- worth knowing about if you extend this further, since it's the
-  kind of thing that only shows up under actual concurrent load, not
-  in a quick manual test.
+```text
+q       Search query
+top_k   Maximum number of results
+```
 
-**`crawler/crawler.py`** now indexes each article immediately after
-`save_article()` succeeds -- crawling and indexing happen in the same
-pass, no separate `build_index.py` run required.
+Example:
 
-**`build_index.py`** defaults to an incremental catch-up (indexes only
-articles missing `document_stats`, e.g. from before this wiring
-existed); pass `--rebuild` for the old full-rebuild behavior, still
-needed after changing tokenization/stemming rules.
+```text
+/search?q=Tesla&top_k=10
+```
 
-## 2. Trie-based autocomplete (`indexing/autocomplete.py`, `GET /autocomplete`)
+Example response:
 
-A character-trie over word-boundary-aligned phrases (1 to
-`AUTOCOMPLETE_MAX_PHRASE_WORDS`, default 4) pulled from article
-titles, so `"Tes"` completes to `"Tesla"`, `"Tesla earnings"`, etc. --
-whole phrases, not just single-word completions. Ranked by how many
-titles contributed each phrase, tied broken alphabetically. Built once
-at API startup from `storage.get_all_articles()`'s titles; see
-staleness handling below for how it stays current.
+```json
+{
+  "query": "Tesla",
+  "total_results": 2,
+  "results": [
+    {
+      "article_id": 1,
+      "score": 3.51,
+      "title": "Tesla shares rise after earnings report",
+      "source": "finance.yahoo.com",
+      "publication_date": "2026-07-16T12:00:00Z",
+      "url": "https://finance.yahoo.com/...",
+      "snippet": "Tesla shares moved higher following..."
+    }
+  ],
+  "cache_hit": false,
+  "latency_ms": 3.2
+}
+```
 
-## 3. LRU query cache (`indexing/query_cache.py`)
+Repeating the same query may be served from the LRU query cache.
 
-A hand-rolled `OrderedDict`-based LRU (not `functools.lru_cache`) so
-it's inspectable -- `/health` reports size/hits/misses/hit_rate -- and
-clearable on demand. `/search` reports `cache_hit` and `latency_ms` per
-request; a repeat query is measurably faster (0.48ms vs cold ~3ms
-against the real seeded data below).
+---
 
-**Staleness handling for both 2 and 3:** the crawler runs as its own
-process and now indexes as it goes. A long-running API process's
-cache and autocomplete trie can go stale mid-run if the crawler adds
-articles while it's up. `_refresh_if_stale()` in `api/main.py` checks
-`storage.article_count()` (a cheap `COUNT(*)`) on every `/search` and
-`/autocomplete` request; the moment it changes, the autocomplete trie
-is rebuilt and the query cache is cleared. Covered by
-`test_new_article_is_searchable_and_autocompletable_without_restart`.
+## Autocomplete
 
-## 4. UI pass (`frontend/`)
+```http
+GET /autocomplete
+```
 
-- Rebrand: Ledger → **FinSeek**, with a small SVG logo/favicon (a
-  magnifying glass with a mini bar-chart inside its lens -- keeps the
-  trading-terminal motif from Phase 3).
-- `SearchBar` now debounces (150ms) and shows a live autocomplete
-  dropdown from `/autocomplete`, with arrow-key navigation, Enter to
-  select, click-outside to close.
-- Results header shows `latency_ms` and a `cache_hit` badge per
-  search.
-- Loading state is now a small three-bar "ticker" animation instead of
-  a generic spinner.
-- Empty results get a dedicated illustrated "No results found" state
-  (icon + hint) instead of reusing the generic idle-state copy.
+Parameters:
 
-## 5. Real sources
+```text
+prefix
+limit
+```
 
-The crawler config already targeted real domains (`config/crawler.py`:
-Reuters, CNBC, MarketWatch, Yahoo Finance, Bloomberg, each with its own
-parser in `crawler/parsers/`) -- the `127.0.0.1` URLs in `data/news.db`
-were just local test-fixture data, not a real limitation in the code.
+Example:
 
-I can't run `crawl.py` against the live internet from this sandbox
-(its network egress is locked to package registries only), so instead
-I checked reachability directly:
+```text
+/autocomplete?prefix=Trum&limit=5
+```
 
-- **Reuters and CNBC blocked the request outright** (bot detection /
-  site-blocked), even for a single manual fetch. That's a real signal
-  worth knowing before you rely on them: a plain `requests`-based
-  crawler will likely need to work harder here (headers, backoff,
-  possibly still blocked by Cloudflare-style protection), independent
-  of anything in this codebase.
-- **Yahoo Finance was reachable** and returned full real article
-  content and structure.
-- I didn't get a direct fetch test through for MarketWatch/Bloomberg
-  in the time I had -- worth a quick check on your end before
-  depending on them.
+Example response:
 
-I rebuilt `data/news.db` with two real, verified Yahoo Finance articles
-(real titles/URLs/sources/publication dates) run through the actual
-`save_article` → `index_article` pipeline, replacing the `127.0.0.1`
-fixtures. Article bodies are short original summaries rather than
-verbatim article text -- copyright limits what I can store or
-reproduce, even in a project's own local database.
+```json
+{
+  "prefix": "Trum",
+  "suggestions": [
+    "Trump",
+    "Trump Media",
+    "Trump Media to sell"
+  ]
+}
+```
 
-## Tests
+Autocomplete suggestions are backed by a trie constructed from indexed article titles.
+
+---
+
+## Health
+
+```http
+GET /health
+```
+
+Example response:
+
+```json
+{
+  "status": "ok",
+  "articles_indexed": 100,
+  "index_ready": true,
+  "cache": {
+    "size": 5,
+    "maxsize": 128,
+    "hits": 10,
+    "misses": 5,
+    "hit_rate": 0.67
+  },
+  "autocomplete_vocabulary": 350
+}
+```
+
+---
+
+# Search Pipeline
+
+A query passes through the following pipeline:
+
+```text
+User Query
+    │
+    ▼
+Query Preprocessing
+    │
+    ├── Lowercasing
+    ├── Tokenization
+    ├── Stopword Removal
+    └── Porter Stemming
+    │
+    ▼
+Inverted Index Lookup
+    │
+    ▼
+Posting Lists
+    │
+    ▼
+BM25 Scoring
+    │
+    ▼
+Ranked Documents
+    │
+    ▼
+Snippet Generation
+    │
+    ▼
+LRU Query Cache
+    │
+    ▼
+FastAPI Response
+    │
+    ▼
+React UI
+```
+
+The same preprocessing pipeline is used during document indexing and query processing to ensure consistent term representation.
+
+---
+
+# BM25 Ranking
+
+FinSeek uses Okapi BM25 to rank documents based on query relevance.
+
+The implementation considers:
+
+- Term frequency within each document
+- Document frequency across the corpus
+- Document length
+- Average corpus document length
+
+The BM25 parameters are configurable through:
+
+```text
+config/search.py
+```
+
+Default values:
+
+```text
+k1 = 1.5
+b  = 0.75
+```
+
+FinSeek uses a non-negative IDF variant to prevent very common terms from producing negative relevance contributions.
+
+---
+
+# Inverted Index
+
+Instead of scanning every article for every search query, FinSeek maintains an inverted index.
+
+Conceptually:
+
+```text
+inflation
+    ├── Article 2 → TF: 5
+    ├── Article 8 → TF: 2
+    └── Article 10 → TF: 7
+
+tesla
+    ├── Article 1 → TF: 6
+    └── Article 12 → TF: 3
+```
+
+The SQLite-backed search index stores:
+
+- Terms
+- Document frequencies
+- Posting lists
+- Term frequencies
+- Document-length statistics
+
+This allows the query processor to retrieve candidate documents without scanning the complete article corpus.
+
+---
+
+# Incremental Indexing
+
+Newly crawled articles are indexed immediately after they are successfully stored.
+
+The pipeline is:
+
+```text
+Crawl Article
+     │
+     ▼
+Parse & Validate
+     │
+     ▼
+Store Article
+     │
+     ▼
+Incremental Index Update
+     │
+     ▼
+Immediately Searchable
+```
+
+This avoids rebuilding the complete inverted index whenever new articles are discovered.
+
+A full rebuild remains available when required, for example after changing preprocessing or stemming rules:
+
+```bash
+python build_index.py --rebuild
+```
+
+---
+
+# Concurrency
+
+The crawler runs multiple worker threads concurrently.
+
+The storage and indexing layers are designed to safely handle concurrent crawler activity while using SQLite.
+
+Key considerations include:
+
+- Thread-safe URL frontier
+- URL deduplication
+- Per-thread SQLite connections
+- Serialized write operations where required
+- SQLite WAL mode
+- Busy timeout handling
+- Thread-safe incremental index updates
+
+This prevents concurrent crawler workers from corrupting the index or competing unsafely for SQLite write access.
+
+---
+
+# Query Cache
+
+FinSeek includes an LRU cache for frequently repeated searches.
+
+The cache:
+
+- Stores recent query results
+- Evicts least-recently-used entries
+- Tracks hits and misses
+- Exposes statistics through `/health`
+- Reports cache status through `/search`
+
+When the article corpus changes, stale cached results are automatically invalidated.
+
+---
+
+# Autocomplete
+
+Autocomplete is implemented using a character trie.
+
+During API startup, phrases derived from article titles are inserted into the trie.
+
+For example:
+
+```text
+Trump
+Trump Media
+Trump Media to sell
+```
+
+A prefix query such as:
+
+```text
+Trum
+```
+
+can therefore retrieve matching phrases efficiently.
+
+When new articles are added, the API detects changes in the article count and refreshes the autocomplete index.
+
+---
+
+# Source-Specific Parsers
+
+FinSeek uses a parser registry rather than a single hard-coded HTML parser.
+
+Supported parser modules include:
+
+```text
+Reuters
+CNBC
+MarketWatch
+Yahoo Finance
+Bloomberg
+```
+
+Each parser implements a common interface for extracting:
+
+- Title
+- Publication date
+- Article body
+- Source
+- Links
+
+A generic fallback parser handles pages without a dedicated source-specific implementation.
+
+Adding support for another source requires implementing a parser and registering it without changing the crawler architecture.
+
+---
+
+# Testing
+
+Run the Python test suite from the project root:
 
 ```bash
 pytest tests/ -v
 ```
 
-101 tests total (61 from Phases 1-3 + 40 new): incremental indexing
-correctness/idempotency/concurrency (`test_index_builder.py`,
-`test_storage.py`), the crawler's indexing wiring
-(`test_crawler.py`), the autocomplete trie (`test_autocomplete.py`),
-the LRU cache including concurrent access
-(`test_query_cache.py`), and the new API surface -- `/autocomplete`,
-cache visibility, latency fields, staleness refresh
-(`test_api.py`).
+The test suite covers major components including:
 
-**Verification performed:**
-- 101/101 unit tests pass, including a concurrency test that
-  simulates 12 crawler worker threads indexing different articles at
-  once (the scenario that exposed the SQLite locking bug above).
-- Live end-to-end against the real, real-source-seeded `data/news.db`:
-  `/health`, `/search` (with cache hit/miss and latency), and
-  `/autocomplete` all verified over `curl`, plus the full Vite → API
-  proxy path.
-- `npm run build` succeeds.
+- URL frontier
+- BFS ordering
+- URL deduplication
+- Thread safety
+- Rate limiting
+- `robots.txt`
+- Article parsers
+- SQLite storage
+- Text preprocessing
+- Porter stemming
+- Inverted index construction
+- BM25 scoring
+- Query processing
+- Incremental indexing
+- Concurrent indexing
+- LRU query cache
+- Trie autocomplete
+- FastAPI endpoints
 
-**Please verify:**
-1. `pytest tests/ -v` -- should show 101 passed.
-2. `python run_api.py`, then:
-   - `curl "http://127.0.0.1:8000/search?q=tech+stock+insiders"` twice --
-     second call should show `"cache_hit": true` and lower `latency_ms`.
-   - `curl "http://127.0.0.1:8000/autocomplete?prefix=Wall"`.
-3. `cd frontend && npm install && npm start`, open `http://127.0.0.1:5173`,
-   try the autocomplete dropdown (type "Wall" or "tech"), and check the
-   latency/cache badge after a repeat search.
-4. If you want to actually crawl live sources: `python crawl.py` on
-   your own machine (full internet access), then confirm articles show
-   up in `/search` without running `build_index.py` separately.
-5. Skim `indexing/index_builder.py`'s `index_article`/lock comments if
-   you want the concurrency-bug story, and `README`'s "Real sources"
-   note above before leaning on Reuters/CNBC specifically.
+To verify the frontend production build:
 
-Let me know how it looks, and what's next.
+```bash
+cd frontend
+npm run build
+```
+
+---
+
+# Local Fixture Site
+
+The repository includes:
+
+```text
+fixture_site/
+```
+
+This provides a deterministic local news site for crawler and end-to-end testing without relying on external websites.
+
+It is useful for testing:
+
+- URL discovery
+- `robots.txt`
+- Parsing
+- Boilerplate filtering
+- Storage
+- Indexing
+
+A local HTTP server can be started from the fixture directory using Python's built-in HTTP server:
+
+```bash
+cd fixture_site
+python -m http.server 8899
+```
+
+Then, from another terminal at the project root:
+
+```bash
+python crawl.py \
+  --seed-urls http://127.0.0.1:8899/index.html \
+  --allowed-domains 127.0.0.1 \
+  --max-pages 20 \
+  --threads 4
+```
+
+On Windows Command Prompt, run the crawler command on one line:
+
+```bash
+python crawl.py --seed-urls http://127.0.0.1:8899/index.html --allowed-domains 127.0.0.1 --max-pages 20 --threads 4
+```
+
+---
+
+# Design Decisions
+
+### Why an inverted index?
+
+Scanning every stored article for every query scales linearly with corpus size. An inverted index maps terms directly to matching documents, dramatically reducing query-time work.
+
+### Why BM25?
+
+BM25 improves on basic TF-IDF by accounting for term-frequency saturation and document-length normalization. It remains a strong baseline for lexical information retrieval.
+
+### Why BFS crawling?
+
+BFS provides predictable exploration from seed URLs and works naturally with a shared URL frontier while avoiding deep traversal into a single branch of a website.
+
+### Why SQLite?
+
+SQLite keeps the project self-contained and easy to run locally while still supporting relational storage and persistent indexing. The storage layer is abstracted behind `BaseStorage`, allowing a different database backend to be introduced later.
+
+### Why source-specific parsers?
+
+Financial news websites use different HTML structures. A parser registry allows each source to have specialized extraction logic while preserving a shared crawler interface.
+
+### Why incremental indexing?
+
+Financial news changes continuously. Rebuilding the entire index whenever a new article arrives would be unnecessarily expensive. Incremental indexing allows newly crawled articles to become searchable immediately.
+
+---
+
+# Current Limitations
+
+FinSeek is designed as a standalone search-engine implementation and currently has several intentional limitations:
+
+- Search results currently return a configurable top-k result set without UI pagination.
+- Some financial news websites restrict automated crawling.
+- Dynamic JavaScript-rendered websites may require additional source-specific ingestion strategies.
+- The search index is stored in a single SQLite database rather than distributed across shards.
+- Ranking is lexical BM25 and does not currently include semantic/vector retrieval.
+
+---
+
+# Future Improvements
+
+Potential extensions include:
+
+- Search-result pagination
+- Additional financial news source adapters
+- Index compression
+- Distributed index sharding
+- Parallel index construction
+- Query spell correction
+- Named-entity and ticker-aware search
+- Hybrid lexical and semantic retrieval
+- PageRank or source-authority signals
+- Production deployment with a larger persistent datastore
+
+---
+
+# License
+
+This project is intended for educational and portfolio purposes.
+
+Article content belongs to the respective publishers and news sources. FinSeek is designed to respect website crawling policies and `robots.txt` directives.
